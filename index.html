@@ -756,10 +756,12 @@ async function renderRealtime(ayat, buffers, starts, total, canvas, ctx, type, o
     src.start(t0 + starts[j]);
   }
   requestAnimationFrame(loop);
-  await new Promise(function(r){ setTimeout(r, (total + 0.4) * 1000); });
+  var ms = Math.max(1500, Math.min(180000, (total + 0.4) * 1000));
+  await new Promise(function(r){ setTimeout(r, ms); });
   stop = true;
-  var stopped = new Promise(function(r){ rec.onstop = r; });
-  rec.stop();
+  // never wait on the stop event alone: if it does not arrive the render would hang
+  var stopped = new Promise(function(r){ rec.onstop = r; setTimeout(r, 5000); });
+  try{ rec.stop(); }catch(e){}
   await stopped;
   try{ ac.close(); }catch(e){}
   return new Blob(chunks, { type: rec.mimeType || type });
