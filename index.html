@@ -195,7 +195,7 @@ video{width:100%;border-radius:16px;background:#000;display:block;margin-bottom:
 (function(){
 'use strict';
 var W = 1080, H = 1920;
-var S = window.QURAN;
+var S = window.QURAN || [];
 var RECITERS = [
   {
     id: 'alafasy',
@@ -461,6 +461,7 @@ var preview = document.getElementById('preview');
 var pctx = preview.getContext('2d');
 function currentAyat(){
   var surah = S[state.s - 1];
+  if (!surah) return [];
   var from = Math.min(state.from, state.to), to = Math.max(state.from, state.to);
   return surah.ayat.slice(from - 1, to);
 }
@@ -500,6 +501,7 @@ BGS.forEach(function(b){
 
 function syncRows(){
   var surah = S[state.s - 1];
+  if (!surah) return;
   document.getElementById('surahName').textContent = surah.ar;
   var from = Math.min(state.from, state.to), to = Math.max(state.from, state.to);
   var rg = document.getElementById('ayahRange'); rg.setAttribute('dir','ltr'); rg.textContent = from + ' – ' + to;
@@ -512,6 +514,7 @@ var surahList = document.getElementById('surahList');
 var surahSearch = document.getElementById('surahSearch');
 function renderSurahs(q){
   var html = '';
+  if (!S.length){ surahList.innerHTML = '<p class="note">بيتحمّل…</p>'; return; }
   S.forEach(function(s){
     var hit = !q || s.ar.indexOf(q) > -1 || s.en.toLowerCase().indexOf(q.toLowerCase()) > -1 || String(s.n) === q;
     if (!hit) return;
@@ -562,6 +565,7 @@ var toNum = document.getElementById('toNum');
 var ayahSum = document.getElementById('ayahSum');
 function renderAyahs(){
   var surah = S[state.s - 1];
+  if (!surah) return;
   document.getElementById('ayahTitle').textContent = 'سورة ' + surah.ar;
   var from = Math.min(state.from, state.to), to = Math.max(state.from, state.to);
   var html = '';
@@ -606,11 +610,13 @@ var recTypes = [
   'video/mp4'
 ];
 function pickType(){
+  if (!window.MediaRecorder) return '';
   for (var i = 0; i < recTypes.length; i++){
-    if (window.MediaRecorder && MediaRecorder.isTypeSupported(recTypes[i])) return recTypes[i];
+    try{ if (MediaRecorder.isTypeSupported(recTypes[i])) return recTypes[i]; }catch(e){}
   }
-  return '';
+  return 'default';
 }
+var audioCache = {};
 function audioUrl(s, a){
   return reciter().pattern
     .replace('{surah}', ('00' + s).slice(-3))
@@ -725,7 +731,9 @@ async function renderRealtime(ayat, buffers, starts, total, canvas, ctx, type, o
   var dest = ac.createMediaStreamDestination();
   var stream = canvas.captureStream(30);
   stream.addTrack(dest.stream.getAudioTracks()[0]);
-  var rec = new MediaRecorder(stream, { mimeType:type, videoBitsPerSecond:12000000, audioBitsPerSecond:128000 });
+  var opts = { videoBitsPerSecond:12000000, audioBitsPerSecond:128000 };
+  if (type && type !== 'default') opts.mimeType = type;
+  var rec = new MediaRecorder(stream, opts);
   var chunks = [];
   rec.ondataavailable = function(e){ if (e.data && e.data.size) chunks.push(e.data); };
   var stop = false, t0 = 0;
@@ -778,14 +786,31 @@ document.getElementById('render').onclick = async function(){
     await document.fonts.load('30px Noto Serif');
 
     var ac0 = new AudioContext({ sampleRate:48000 });
-    var buffers = [];
-    for (var i = 0; i < ayat.length; i++){
-      setStatus('بنحمّل الصوت ' + (i+1) + ' من ' + ayat.length + '…');
-      var r = await fetch(audioUrl(state.s, from + i));
-      if (!r.ok) throw new Error('الصوت مش وصل للآية ' + (from + i) + ' (' + r.status + ')');
-      buffers.push(await ac0.decodeAudioData(await r.arrayBuffer()));
-      setBar((i+1) / (ayat.length + 2) * 0.4);
-    }
+    var doneCount = 0, totalCount = ayat.length;
+    setStatus('بنحمّل الصوت… ٠ من ' + totalCount);
+    setBar(0.02);
+    var buffers = await Promise.all(ayat.map(function(a, i){
+      var n = from + i;
+      var key = state.s + ':' + n;
+      if (audioCache[key]){
+        doneCount++;
+        setStatus('بنحمّل الصوت… ' + doneCount + ' من ' + totalCount);
+        setBar(Math.max(0.02, doneCount / totalCount * 0.4));
+        return Promise.resolve(audioCache[key]);
+      }
+      return fetch(audioUrl(state.s, n)).then(function(r){
+        if (!r.ok) throw new Error('الصوت مش وصل للآية ' + n + ' (' + r.status + ')');
+        return r.arrayBuffer();
+      }).then(function(buf){
+        return ac0.decodeAudioData(buf);
+      }).then(function(b){
+        audioCache[key] = b;
+        doneCount++;
+        setStatus('بنحمّل الصوت… ' + doneCount + ' من ' + totalCount);
+        setBar(Math.max(0.02, doneCount / totalCount * 0.4));
+        return b;
+      });
+    }));
     try{ ac0.close(); }catch(e){}
 
     var lead = 0.8, gap = 0.35, tail = 1.2;
@@ -804,9 +829,24 @@ document.getElementById('render').onclick = async function(){
 
     var type = pickType();
     var blob = null, how = '';
-    if (window.VideoEncoder && window.AudioEncoder){
+
+    // MediaRecorder first: it is the path we have actually seen work on his phone.
+    if (type){
       try{
-        setStatus('بنسجّل الفيديو…');
+        setStatus('بنسجّل الفيديو… سيب الشاشة مفتوحة');
+        blob = await renderRealtime(ayat, buffers, starts, total, canvas, ctx, type, function(p){ setBar(0.4 + p * 0.6); });
+        how = 'realtime';
+        if (!blob || !blob.size) blob = null;
+      }catch(e){
+        console.warn('realtime failed', e);
+        blob = null;
+      }
+    }
+
+    // WebCodecs only as an upgrade, and only after it says it can encode here.
+    if (!blob && window.VideoEncoder && window.AudioEncoder){
+      try{
+        setStatus('بنسجّل بطريقة تانية… سيب الشاشة مفتوحة');
         blob = await renderOffline(ayat, buffers, starts, total, canvas, ctx, function(p){ setBar(0.4 + p * 0.6); });
         how = 'offline';
       }catch(e){
@@ -814,13 +854,8 @@ document.getElementById('render').onclick = async function(){
         blob = null;
       }
     }
-    if (!blob){
-      if (!type) throw new Error('المتصفح ده مش بيعرف يسجّل MP4.');
-      setStatus('بنسجّل بالطريقة التانية… سيب الشاشة مفتوحة');
-      blob = await renderRealtime(ayat, buffers, starts, total, canvas, ctx, type, function(p){ setBar(0.4 + p * 0.6); });
-      how = 'realtime';
-    }
-    if (!blob.size) throw new Error('الملف طلع فاضي. جرّب تاني.');
+
+    if (!blob || !blob.size) throw new Error('مقدرتش أسجّل الفيديو على المتصفح ده. جرّب تقفل الصفحة وتفتحها تاني.');
 
     setBar(1);
     var mb = blob.size / 1048576;
@@ -893,16 +928,21 @@ document.addEventListener('click', function(e){
 });
 
 /* ---------- boot ---------- */
-document.fonts.ready.then(function(){
+function boot(){
+  S = window.QURAN || [];
   var row = document.getElementById('reciterRow');
   document.getElementById('reciterName').textContent = reciter().ar;
-  // a choice of one is not a choice: the row appears when a second reciter is cleared
   if (RECITERS.length < 2) row.classList.add('hidden');
   syncRows();
   renderAyahs();
+}
+document.fonts.ready.then(function(){
+  if (S.length){ boot(); return; }
+  if (window.QURAN_READY){
+    window.QURAN_READY.then(boot);
+    setTimeout(function(){ if (!S.length && window.QURAN && window.QURAN.length) boot(); }, 1500);
+  }
 });
-syncRows();
-renderAyahs();
 })();
 </script>
 </body>
