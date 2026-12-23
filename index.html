@@ -727,7 +727,9 @@ async function renderOffline(ayat, buffers, starts, total, canvas, ctx, onProg){
 /* --- realtime fallback: MediaRecorder --- */
 async function renderRealtime(ayat, buffers, starts, total, canvas, ctx, type, onProg){
   var ac = new AudioContext({ sampleRate:48000 });
-  if (ac.state === 'suspended') await ac.resume();
+  if (ac.state === 'suspended'){
+    await Promise.race([ac.resume(), new Promise(function(r){ setTimeout(r, 1500); })]);
+  }
   var dest = ac.createMediaStreamDestination();
   var stream = canvas.captureStream(30);
   stream.addTrack(dest.stream.getAudioTracks()[0]);
