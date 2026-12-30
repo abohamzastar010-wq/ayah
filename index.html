@@ -465,6 +465,32 @@ function drawCredits(ctx){
   ctx.fillText(CREDIT2, W/2, H - 96);
   ctx.restore();
 }
+var TOTAL = 0;
+function drawTimer(ctx, t){
+  ctx.save();
+  var el = Math.max(0, t);
+  var mm = Math.floor(el/60), ss = Math.floor(el%60);
+  var txt = mm + ':' + (ss<10?'0':'') + ss;
+  if (TOTAL > 0){
+    var tm = Math.floor(TOTAL/60), ts = Math.floor(TOTAL%60);
+    txt += ' / ' + tm + ':' + (ts<10?'0':'') + ts;
+  }
+  ctx.textAlign = 'center'; ctx.direction = 'ltr';
+  ctx.font = '24px Noto Serif';
+  ctx.fillStyle = 'rgba(247,240,226,0.82)';
+  ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 10;
+  ctx.fillText(txt, W/2, H - 54);
+  ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
+  var pad = 120, y = H - 36;
+  ctx.strokeStyle = 'rgba(247,240,226,0.28)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(W - pad, y); ctx.stroke();
+  var pr = TOTAL > 0 ? Math.min(1, el / TOTAL) : 0;
+  if (pr > 0){
+    ctx.strokeStyle = 'rgba(201,162,77,0.95)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(pad + (W - 2*pad) * pr, y); ctx.stroke();
+  }
+  ctx.restore();
+}
 function paint(ctx, t, layout, page, alpha, zoom){
   var bg = bgFor(state.bg);
   var z = zoom || 1;
@@ -472,6 +498,7 @@ function paint(ctx, t, layout, page, alpha, zoom){
   ctx.drawImage(bg, (W - sw)/2, (H - sh)/2, sw, sh);
   drawLayout(ctx, layout.pages[page], alpha);
   drawCredits(ctx);
+  drawTimer(ctx, t);
 }
 
 /* ---------- preview ---------- */
@@ -842,6 +869,7 @@ document.getElementById('render').onclick = async function(){
       t += buffers[k].duration + (k < buffers.length - 1 ? gap : 0);
     }
     var total = t + tail;
+    TOTAL = total;
 
     var canvas = document.createElement('canvas');
     canvas.width = W; canvas.height = H;
