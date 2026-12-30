@@ -1158,7 +1158,7 @@ document.getElementById('render').onclick = async function(){
     setBar(0.02);
     var buffers = await Promise.all(ayat.map(function(a, i){
       var n = from + i;
-      var key = state.s + ':' + n;
+      var key = state.rec + ':' + state.s + ':' + n;
       if (audioCache[key]){
         doneCount++;
         setStatus('بنحمّل الصوت… ' + doneCount + ' من ' + totalCount);
