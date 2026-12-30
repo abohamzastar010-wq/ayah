@@ -55,6 +55,13 @@ body{overscroll-behavior:none}
 .bar{height:8px;background:#e6ded0;border-radius:99px;overflow:hidden;margin:18px 0 10px}
 .bar>div{height:100%;width:0;background:var(--teal);transition:width .2s linear}
 .status{font-size:16px;color:#4a463f;margin:0 0 12px;min-height:24px}
+.timer{display:none;text-align:center;margin:20px 0 2px}
+.timer.on{display:block}
+.timer .n{font-size:58px;font-weight:700;color:var(--teal);line-height:1.05;
+  display:inline-block;min-width:1.5em}
+.timer .u{font-size:24px;font-weight:700;color:#4a463f;margin-inline-start:10px}
+#spacer{display:none}
+#spacer.on{display:block;height:45vh}
 video{width:100%;border-radius:16px;background:#000;display:block;margin-bottom:14px}
 .ghost{width:100%;border:2px solid var(--teal);background:#fff;color:var(--teal);
   border-radius:16px;padding:16px;font:inherit;font-size:19px;font-weight:700;cursor:pointer}
@@ -132,8 +139,11 @@ video{width:100%;border-radius:16px;background:#000;display:block;margin-bottom:
   <p class="note">الترجمة المنشورة لبكثال، مش ترجمة آلية</p>
 
   <div id="out" class="hidden">
-    <div class="bar"><div id="bar"></div></div>
-    <p class="status" id="status"></p>
+    <div id="progress">
+      <div class="timer" id="timer"><span class="n" id="timerNum">٠</span><span class="u">ثانية</span></div>
+      <div class="bar"><div id="bar"></div></div>
+      <p class="status" id="status"></p>
+    </div>
     <div id="err" class="err hidden"></div>
     <video id="video" controls playsinline class="hidden"></video>
     <button class="ghost hidden" id="save">احفظ الفيديو على التليفون</button>
@@ -152,6 +162,7 @@ video{width:100%;border-radius:16px;background:#000;display:block;margin-bottom:
       </div>
     </div>
   </div>
+  <div id="spacer"></div>
 </div>
 
 <div class="sheet" id="surahSheet">
@@ -796,6 +807,40 @@ function showErr(t){
 
 var busy = false;
 
+/* ---------- live seconds counter ---------- */
+var AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+function arNum(n){
+  var s = String(n), o = '';
+  for (var i = 0; i < s.length; i++){
+    var c = s.charCodeAt(i) - 48;
+    o += (c >= 0 && c <= 9) ? AR_DIGITS.charAt(c) : s.charAt(i);
+  }
+  return o;
+}
+var timerT0 = 0, timerInt = 0;
+function setTimerText(sec){
+  var el = document.getElementById('timerNum');
+  if (el) el.textContent = arNum(sec);
+}
+function startTimer(){
+  if (timerInt){ clearInterval(timerInt); timerInt = 0; }
+  timerT0 = Date.now();
+  setTimerText(0);
+  document.getElementById('timer').classList.add('on');
+  timerInt = setInterval(function(){
+    setTimerText(Math.floor((Date.now() - timerT0) / 1000));
+  }, 250);
+}
+function stopTimer(){
+  if (timerInt){ clearInterval(timerInt); timerInt = 0; }
+  if (timerT0) setTimerText(Math.max(0, Math.round((Date.now() - timerT0) / 1000)));
+}
+function centerOn(el){
+  if (!el) return;
+  try{ el.scrollIntoView({ behavior:'smooth', block:'center' }); }
+  catch(e){ try{ el.scrollIntoView(); }catch(e2){} }
+}
+
 var layouts = [];
 function frameState(t, starts, buffers){
   var idx = 0;
@@ -946,6 +991,11 @@ document.getElementById('render').onclick = async function(){
   document.getElementById('upload').classList.add('hidden');
   setBar(0);
 
+  var spacer = document.getElementById('spacer');
+  if (spacer) spacer.classList.add('on');
+  startTimer();
+  setTimeout(function(){ centerOn(document.getElementById('progress')); }, 80);
+
   try{
     var surah = S[state.s - 1];
     var from = Math.min(state.from, state.to), to = Math.max(state.from, state.to);
@@ -1050,9 +1100,16 @@ document.getElementById('render').onclick = async function(){
 
     fillUpload(surah, from, to, ayat);
     document.getElementById('upload').classList.remove('hidden');
+
+    stopTimer();
+    if (spacer) spacer.classList.remove('on');
+    setTimeout(function(){ centerOn(document.getElementById('progress')); }, 120);
   }catch(e){
+    stopTimer();
+    if (spacer) spacer.classList.remove('on');
     showErr(String(e && e.message ? e.message : e));
     setStatus('');
+    setTimeout(function(){ centerOn(document.getElementById('err')); }, 120);
   }finally{
     busy = false; btn.disabled = false; btn.textContent = 'طلّع الفيديو';
   }
