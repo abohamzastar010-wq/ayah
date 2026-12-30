@@ -913,12 +913,13 @@ async function renderOffline(ayat, buffers, starts, total, canvas, ctx, onProg){
     }catch(e){}
   }
   if (!vcfg) throw new Error('no avc encoder');
+  // mp4 carries AAC only. Opus inside an mp4 plays as a still image on many
+  // phones and players, so if this device has no AAC encoder we refuse to build
+  // an mp4 at all and let the webm path take over.
   var acfg = null, amux = '', ach = 1;
   var aCand = [
     { codec:'mp4a.40.2', mux:'aac', ch:1 },
-    { codec:'mp4a.40.2', mux:'aac', ch:2 },
-    { codec:'opus', mux:'opus', ch:1 },
-    { codec:'opus', mux:'opus', ch:2 }
+    { codec:'mp4a.40.2', mux:'aac', ch:2 }
   ];
   for (var ai = 0; ai < aCand.length && !acfg; ai++){
     try{
@@ -926,7 +927,7 @@ async function renderOffline(ayat, buffers, starts, total, canvas, ctx, onProg){
       if (a.supported){ acfg = a.config; amux = aCand[ai].mux; ach = aCand[ai].ch; }
     }catch(e){}
   }
-  if (!acfg) throw new Error('no audio encoder');
+  if (!acfg || amux !== 'aac') throw new Error('no aac encoder');
 
   var muxer = new mux.Muxer({
     target: new mux.ArrayBufferTarget(),
