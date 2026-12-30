@@ -222,10 +222,58 @@ var RECITERS = [
     frame: 'Recitation: Saad Al-Ghamdi',
     creditAr: 'التلاوة: سعد الغامدي',
     creditEn: 'Recitation: Saad Al-Ghamdi',
-    sourceAr: 'الصوت: مؤسسة القرآن — quran.foundation',
-    sourceEn: 'Audio: Quran Foundation (quran.foundation)',
+    sourceAr: 'الصوت: everyayah.com',
+    sourceEn: 'Audio: everyayah.com',
     pattern: 'https://everyayah.com/data/Ghamadi_40kbps/{surah}{ayah}.mp3',
-    license: 'Quran Foundation per-ayah audio, 40 kbps mono'
+    license: 'Distributed via everyayah.com; no explicit licence published'
+  },
+  {
+    id: 'maher',
+    ar: 'ماهر المعيقلي',
+    en: 'Maher Al Muaiqly',
+    frame: 'Recitation: Maher Al Muaiqly',
+    creditAr: 'التلاوة: ماهر المعيقلي',
+    creditEn: 'Recitation: Maher Al Muaiqly',
+    sourceAr: 'الصوت: everyayah.com',
+    sourceEn: 'Audio: everyayah.com',
+    pattern: 'https://everyayah.com/data/MaherAlMuaiqly128kbps/{surah}{ayah}.mp3',
+    license: 'King Fahd Complex recording, distributed via everyayah.com'
+  },
+  {
+    id: 'hudhaify',
+    ar: 'علي الحذيفي',
+    en: 'Ali Al-Hudhaify',
+    frame: 'Recitation: Ali Al-Hudhaify',
+    creditAr: 'التلاوة: علي الحذيفي',
+    creditEn: 'Recitation: Ali Al-Hudhaify',
+    sourceAr: 'الصوت: everyayah.com',
+    sourceEn: 'Audio: everyayah.com',
+    pattern: 'https://everyayah.com/data/Hudhaify_128kbps/{surah}{ayah}.mp3',
+    license: 'King Fahd Complex recording, distributed via everyayah.com'
+  },
+  {
+    id: 'ayyoub',
+    ar: 'محمد أيوب',
+    en: 'Muhammad Ayyoub',
+    frame: 'Recitation: Muhammad Ayyoub',
+    creditAr: 'التلاوة: محمد أيوب',
+    creditEn: 'Recitation: Muhammad Ayyoub',
+    sourceAr: 'الصوت: everyayah.com',
+    sourceEn: 'Audio: everyayah.com',
+    pattern: 'https://everyayah.com/data/Muhammad_Ayyoub_128kbps/{surah}{ayah}.mp3',
+    license: 'King Fahd Complex recording, distributed via everyayah.com'
+  },
+  {
+    id: 'akhdar',
+    ar: 'إبراهيم الأخضر',
+    en: 'Ibrahim Al-Akhdar',
+    frame: 'Recitation: Ibrahim Al-Akhdar',
+    creditAr: 'التلاوة: إبراهيم الأخضر',
+    creditEn: 'Recitation: Ibrahim Al-Akhdar',
+    sourceAr: 'الصوت: everyayah.com',
+    sourceEn: 'Audio: everyayah.com',
+    pattern: 'https://everyayah.com/data/Ibrahim_Akhdar_32kbps/{surah}{ayah}.mp3',
+    license: 'King Fahd Complex recording, distributed via everyayah.com'
   }
 ];
 var CREDIT2 = 'Quran text: Tanzil.net  ·  Audio: Quran Foundation';
@@ -534,7 +582,7 @@ function drawCredits(ctx){
   ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 10;
   ctx.font = '21px Noto Serif';
   ctx.fillText('Translation: M. M. Pickthall  ·  ' + reciter().frame, W/2, H - 128);
-  ctx.fillText(CREDIT2, W/2, H - 96);
+  ctx.fillText('Quran text: Tanzil.net  ·  ' + (reciter().sourceEn || 'Audio: Quran Foundation'), W/2, H - 96);
   ctx.restore();
 }
 var TOTAL = 0;
