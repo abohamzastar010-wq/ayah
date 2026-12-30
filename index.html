@@ -107,6 +107,8 @@ video{width:100%;border-radius:16px;background:#000;display:block;margin-bottom:
   font:inherit;font-size:17px;background:#fff;text-align:center}
 .err{background:#fbe9e7;color:#7f1d16;border-radius:14px;padding:14px;font-size:16px;
   line-height:1.6;margin-top:14px}
+.err button{display:block;width:100%;margin-top:12px;border:0;border-radius:14px;
+  background:#7f1d16;color:#fff;font:inherit;font-weight:700;font-size:18px;padding:14px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -145,6 +147,10 @@ video{width:100%;border-radius:16px;background:#000;display:block;margin-bottom:
       <p class="status" id="status"></p>
     </div>
     <div id="err" class="err hidden"></div>
+    <div id="audiogate" class="err hidden">
+      الصوت مش شغال على المتصفح ده. دوس الزرار اللي تحت عشان تسمح بالصوت، وبعدين هنعمل الفيديو تاني.
+      <button id="audiofix">اضغط مرة تانية عشان الصوت</button>
+    </div>
     <video id="video" controls playsinline class="hidden"></video>
     <button class="ghost hidden" id="save">احفظ الفيديو على التليفون</button>
 
@@ -780,11 +786,11 @@ document.getElementById('ayahDone').onclick = function(){ ayahSheet.classList.re
 
 /* ---------- render ---------- */
 var recTypes = [
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm',
   'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
   'video/mp4;codecs=avc1.4D401F,mp4a.40.2',
-  'video/mp4;codecs=avc1.640028,mp4a.40.2',
-  'video/mp4;codecs=avc1.42E01E',
-  'video/mp4;codecs=avc1.4D401F',
   'video/mp4'
 ];
 function pickType(){
@@ -841,6 +847,42 @@ function centerOn(el){
   if (!el) return;
   try{ el.scrollIntoView({ behavior:'smooth', block:'center' }); }
   catch(e){ try{ el.scrollIntoView(); }catch(e2){} }
+}
+
+/* ---------- audio unlock + file sanity ---------- */
+var audioCtx = null;
+function armAudio(){
+  try{
+    if (!audioCtx){
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      audioCtx = new AC({ sampleRate:48000 });
+    }
+    if (audioCtx.state === 'suspended'){
+      try{ audioCtx.resume(); }catch(e){}
+      try{
+        var b = audioCtx.createBuffer(1, 1, 48000);
+        var src = audioCtx.createBufferSource();
+        src.buffer = b; src.connect(audioCtx.destination); src.start(0);
+      }catch(e){}
+    }
+  }catch(e){ return null; }
+  return audioCtx;
+}
+function audioRunning(){
+  return !!audioCtx && audioCtx.state === 'running';
+}
+function probeDuration(blob){
+  return new Promise(function(res){
+    var v = document.createElement('video');
+    var done = false;
+    function fin(d){ if (!done){ done = true; res(d); } }
+    v.preload = 'metadata';
+    v.onloadedmetadata = function(){ fin(isFinite(v.duration) ? v.duration : Infinity); };
+    v.onerror = function(){ fin(-1); };
+    setTimeout(function(){ fin(isFinite(v.duration) ? v.duration : Infinity); }, 5000);
+    v.src = URL.createObjectURL(blob);
+  });
 }
 
 var layouts = [];
@@ -947,6 +989,86 @@ async function renderOffline(ayat, buffers, starts, total, canvas, ctx, onProg){
   return new Blob([muxer.target.buffer], { type:'video/mp4' });
 }
 
+/* --- offline render, webm: vp9/vp8 + opus, same exact 30fps timeline --- */
+async function renderOfflineWebM(ayat, buffers, starts, total, canvas, ctx, onProg){
+  var BITRATE = 5000000, FPS = 30;
+  var mux = await import('https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs');
+  var vcfg = null;
+  var vCand = ['vp09.00.10.08', 'vp09.00.31.08', 'vp8'];
+  for (var i = 0; i < vCand.length; i++){
+    try{
+      var s = await VideoEncoder.isConfigSupported({ codec:vCand[i], width:W, height:H, bitrate:BITRATE, framerate:FPS });
+      if (s.supported){ vcfg = s.config; break; }
+    }catch(e){}
+  }
+  if (!vcfg) throw new Error('no vp8/vp9 encoder');
+  var acfg = null;
+  try{
+    var a = await AudioEncoder.isConfigSupported({ codec:'opus', sampleRate:48000, numberOfChannels:1, bitrate:128000 });
+    if (a && a.supported) acfg = a.config;
+  }catch(e){}
+  if (!acfg) throw new Error('no opus encoder');
+
+  var muxer = new mux.Muxer({
+    target: new mux.ArrayBufferTarget(),
+    video: { codec: (String(vcfg.codec).indexOf('vp8') === 0 ? 'V_VP8' : 'V_VP9'), width:W, height:H, frameRate:FPS },
+    audio: { codec:'A_OPUS', numberOfChannels:1, sampleRate:48000 },
+    firstTimestampBehavior: 'offset'
+  });
+
+  var venc = new VideoEncoder({ output:function(ch, meta){ muxer.addVideoChunk(ch, meta); }, error:function(e){ throw e; } });
+  venc.configure(vcfg);
+  var audioBytes = 0, audioChunks = 0;
+  var aenc = new AudioEncoder({ output:function(ch, meta){ audioBytes += ch.byteLength; audioChunks++; muxer.addAudioChunk(ch, meta); }, error:function(e){ throw e; } });
+  aenc.configure(acfg);
+
+  var pcm = new Float32Array(Math.ceil(total * 48000) + 1024);
+  for (var k = 0; k < buffers.length; k++){
+    var b = buffers[k];
+    var off = Math.round(starts[k] * 48000);
+    var n = b.length;
+    var ch0 = b.getChannelData(0);
+    if (b.numberOfChannels === 1){
+      pcm.set(ch0, off);
+    } else {
+      var ch1 = b.getChannelData(1);
+      for (var q = 0; q < n; q++) pcm[off + q] = (ch0[q] + ch1[q]) / 2;
+    }
+  }
+  var peak = 0;
+  for (var z = 0; z < pcm.length; z += 53){ var av = Math.abs(pcm[z]); if (av > peak) peak = av; }
+  if (peak < 0.002) throw new Error('\u0627\u0644\u0635\u0648\u062a \u0645\u0634 \u0648\u0635\u0644');
+
+  var CH = 1024;
+  for (var o = 0; o < pcm.length; o += CH){
+    var len = Math.min(CH, pcm.length - o);
+    var data = new Float32Array(len);
+    data.set(pcm.subarray(o, o + len));
+    var ad = new AudioData({ format:'f32-planar', sampleRate:48000, numberOfFrames:len, numberOfChannels:1, timestamp:Math.round(o / 48000 * 1e6), data:data });
+    aenc.encode(ad); ad.close();
+  }
+
+  var frames = Math.ceil(total * FPS);
+  for (var f = 0; f < frames; f++){
+    var t = f / FPS;
+    var st = frameState(t, starts, buffers);
+    var zoom = 1 + 0.03 * Math.min(1, t / total);
+    ctx.clearRect(0, 0, W, H);
+    paint(ctx, t, layouts[st.idx], st.page, st.alpha, zoom);
+    var vf = new VideoFrame(canvas, { timestamp: Math.round(t * 1e6), duration: Math.round(1e6 / FPS) });
+    venc.encode(vf, { keyFrame: f % (FPS * 2) === 0 });
+    vf.close();
+    while (venc.encodeQueueSize > 8) await new Promise(function(r){ setTimeout(r, 4); });
+    if (f % 10 === 0){ onProg(f / frames); await new Promise(function(r){ setTimeout(r, 0); }); }
+  }
+  onProg(0.98);
+  await venc.flush();
+  await aenc.flush();
+  if (!audioChunks || !audioBytes) throw new Error('\u0627\u0644\u0635\u0648\u062a \u0645\u062a\u0633\u062c\u0644\u0634 \u0641\u064a \u0627\u0644\u0645\u0644\u0641');
+  muxer.finalize();
+  return new Blob([muxer.target.buffer], { type:'video/webm' });
+}
+
 /* --- realtime fallback: MediaRecorder --- */
 async function renderRealtime(ayat, buffers, starts, total, canvas, ctx, type, onProg, acIn){
   var ac = acIn || new AudioContext({ sampleRate:48000 });
@@ -957,11 +1079,13 @@ async function renderRealtime(ayat, buffers, starts, total, canvas, ctx, type, o
   var dest = ac.createMediaStreamDestination();
   var stream = canvas.captureStream(30);
   stream.addTrack(dest.stream.getAudioTracks()[0]);
-  var opts = { videoBitsPerSecond:12000000, audioBitsPerSecond:128000 };
+  var opts = { videoBitsPerSecond:4000000, audioBitsPerSecond:128000 };
   if (type && type !== 'default') opts.mimeType = type;
   var rec = new MediaRecorder(stream, opts);
   var chunks = [];
   rec.ondataavailable = function(e){ if (e.data && e.data.size) chunks.push(e.data); };
+  var an = ac.createAnalyser(); an.fftSize = 1024;
+  var anBuf = new Float32Array(an.fftSize), audioPeak = 0;
   var stop = false, t0 = 0, lastDraw = -1;
   function loop(){
     if (stop) return;
@@ -972,6 +1096,8 @@ async function renderRealtime(ayat, buffers, starts, total, canvas, ctx, type, o
     var zoom = 1 + 0.03 * Math.min(1, Math.max(0, now / total));
     ctx.clearRect(0, 0, W, H);
     paint(ctx, now, layouts[st.idx], st.page, st.alpha, zoom);
+    an.getFloatTimeDomainData(anBuf);
+    for (var z = 0; z < anBuf.length; z += 8){ var av = Math.abs(anBuf[z]); if (av > audioPeak) audioPeak = av; }
     onProg(Math.min(0.97, Math.max(0, now / total)));
     requestAnimationFrame(loop);
   }
@@ -981,6 +1107,7 @@ async function renderRealtime(ayat, buffers, starts, total, canvas, ctx, type, o
     var src = ac.createBufferSource();
     src.buffer = buffers[j];
     src.connect(dest);
+    src.connect(an);
     src.start(t0 + starts[j]);
   }
   requestAnimationFrame(loop);
@@ -991,20 +1118,18 @@ async function renderRealtime(ayat, buffers, starts, total, canvas, ctx, type, o
   var stopped = new Promise(function(r){ rec.onstop = r; setTimeout(r, 5000); });
   try{ rec.stop(); }catch(e){}
   await stopped;
-  try{ ac.close(); }catch(e){}
+  if (audioPeak < 0.01) throw new Error('\u0627\u0644\u0635\u0648\u062a \u0645\u062a\u0633\u062c\u0644\u0634 \u0641\u064a \u0627\u0644\u0645\u0644\u0641');
   return new Blob(chunks, { type: rec.mimeType || type });
 }
 
 document.getElementById('render').onclick = async function(){
   if (busy) return;
   busy = true;
-  // create and resume the audio context while the tap is still a user gesture;
-  // after an await the gesture is gone and the recorder would capture silence
-  var acPlay = null;
-  try{
-    acPlay = new AudioContext({ sampleRate:48000 });
-    if (acPlay.state === 'suspended') acPlay.resume();
-  }catch(e){ acPlay = null; }
+  // unlock audio while the tap is still a user gesture: after the first await
+  // the gesture is gone and a suspended context records silence
+  armAudio();
+  var gate = document.getElementById('audiogate');
+  if (gate) gate.classList.add('hidden');
   var btn = this;
   btn.disabled = true; btn.textContent = 'جاري التحضير…';
   document.getElementById('out').classList.remove('hidden');
@@ -1073,32 +1198,52 @@ document.getElementById('render').onclick = async function(){
 
     var type = pickType();
     var blob = null, how = '';
+    var prog = function(p){ setBar(0.4 + p * 0.6); };
 
-    // WebCodecs first: every frame gets an exact i/30 timestamp, so the mp4 is
-    // real CFR and its header matches its duration (YouTube reads nb_frames /
-    // r_frame_rate, and MediaRecorder's VFR output failed that check).
-    if (window.VideoEncoder && window.AudioEncoder){
+    // every path must yield a file whose duration matches the video we meant to
+    // make; a file that lies about its duration is what got rejected twice
+    async function attempt(fn, tag){
       try{
-        setStatus('بنسجّل الفيديو… سيب الشاشة مفتوحة');
-        blob = await renderOffline(ayat, buffers, starts, total, canvas, ctx, function(p){ setBar(0.4 + p * 0.6); });
-        how = 'offline';
-        if (!blob || !blob.size) blob = null;
+        var b = await fn();
+        if (!b || !b.size) return null;
+        var d = await probeDuration(b);
+        if (isFinite(d) && (d < 1 || Math.abs(d - total) > 0.8)){
+          console.warn(tag + ' bad duration', d, 'expected', total);
+          return null;
+        }
+        return b;
       }catch(e){
-        console.warn('offline failed', e);
-        blob = null;
+        console.warn(tag + ' failed', e);
+        return null;
       }
     }
 
-    // MediaRecorder only as the fallback for browsers without WebCodecs.
+    // 1) WebCodecs + mp4 (h264 + aac/opus): exact i/30 timestamps, real CFR
+    if (window.VideoEncoder && window.AudioEncoder){
+      setStatus('بنسجّل الفيديو… سيب الشاشة مفتوحة');
+      blob = await attempt(function(){ return renderOffline(ayat, buffers, starts, total, canvas, ctx, prog); }, 'mp4');
+      if (blob) how = 'mp4';
+    }
+
+    // 2) WebCodecs + webm (vp9/vp8 + opus): same timeline, for phones whose
+    //    h264 encoder refuses avc1 at 1080x1920
+    if (!blob && window.VideoEncoder && window.AudioEncoder){
+      setStatus('بنسجّل الفيديو… سيب الشاشة مفتوحة');
+      blob = await attempt(function(){ return renderOfflineWebM(ayat, buffers, starts, total, canvas, ctx, prog); }, 'webm');
+      if (blob) how = 'webm';
+    }
+
+    // 3) MediaRecorder last, and only while the audio context is really running:
+    //    a suspended context is what wrote an empty audio track and a bad header
     if (!blob && type){
-      try{
-        setStatus('بنسجّل بطريقة تانية… سيب الشاشة مفتوحة');
-        blob = await renderRealtime(ayat, buffers, starts, total, canvas, ctx, type, function(p){ setBar(0.4 + p * 0.6); }, acPlay);
-        how = 'realtime';
-      }catch(e){
-        console.warn('realtime failed', e);
-        blob = null;
+      if (!audioRunning()){
+        armAudio();
+        for (var w = 0; w < 10 && !audioRunning(); w++) await new Promise(function(r){ setTimeout(r, 150); });
       }
+      if (!audioRunning()) throw new Error('__AUDIO_GATE__');
+      setStatus('بنسجّل بطريقة تانية… سيب الشاشة مفتوحة');
+      blob = await attempt(function(){ return renderRealtime(ayat, buffers, starts, total, canvas, ctx, type, prog, audioCtx); }, 'rec');
+      if (blob) how = 'rec';
     }
 
     if (!blob || !blob.size) throw new Error('مقدرتش أسجّل الفيديو على المتصفح ده. جرّب تقفل الصفحة وتفتحها تاني.');
@@ -1112,7 +1257,8 @@ document.getElementById('render').onclick = async function(){
     video.src = URL.createObjectURL(blob);
     video.classList.remove('hidden');
 
-    var name = 'ayah-' + state.s + '-' + from + '-' + to + '.mp4';
+    var ext = (blob.type && blob.type.indexOf('webm') >= 0) ? 'webm' : 'mp4';
+    var name = 'ayah-' + state.s + '-' + from + '-' + to + '.' + ext;
     var saveBtn = document.getElementById('save');
     saveBtn.classList.remove('hidden');
     saveBtn.textContent = 'احفظ الفيديو على التليفون';
@@ -1133,12 +1279,19 @@ document.getElementById('render').onclick = async function(){
   }catch(e){
     stopTimer();
     if (spacer) spacer.classList.remove('on');
-    showErr(String(e && e.message ? e.message : e));
-    setStatus('');
-    setTimeout(function(){ centerOn(document.getElementById('err')); }, 120);
+    var msg = String(e && e.message ? e.message : e);
+    if (msg === '__AUDIO_GATE__'){
+      var g = document.getElementById('audiogate');
+      if (g) g.classList.remove('hidden');
+      setStatus('');
+      setTimeout(function(){ centerOn(document.getElementById('audiogate')); }, 120);
+    } else {
+      showErr(msg);
+      setStatus('');
+      setTimeout(function(){ centerOn(document.getElementById('err')); }, 120);
+    }
   }finally{
     BURN = 0;
-    if (acPlay){ try{ acPlay.close(); }catch(e){} acPlay = null; }
     busy = false; btn.disabled = false; btn.textContent = 'طلّع الفيديو';
   }
 };
@@ -1181,6 +1334,24 @@ document.addEventListener('click', function(e){
     navigator.clipboard.writeText(el.value).then(done, function(){ el.select(); document.execCommand('copy'); done(); });
   } else { el.select(); document.execCommand('copy'); done(); }
 });
+
+/* ---------- audio unlock on the earliest touch ---------- */
+(function(){
+  var rb = document.getElementById('render');
+  ['pointerdown','touchstart','mousedown','keydown'].forEach(function(ev){
+    if (rb) rb.addEventListener(ev, armAudio, { passive:true });
+  });
+  document.addEventListener('pointerdown', function(){ armAudio(); }, { passive:true });
+  var af = document.getElementById('audiofix');
+  if (af) af.onclick = function(){
+    armAudio();
+    if (audioRunning()){
+      var g = document.getElementById('audiogate');
+      if (g) g.classList.add('hidden');
+      setTimeout(function(){ rb.click(); }, 120);
+    }
+  };
+})();
 
 /* ---------- boot ---------- */
 function boot(){
